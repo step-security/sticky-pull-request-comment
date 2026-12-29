@@ -1,11 +1,14 @@
+import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from "node:fs"
+import {tmpdir} from "node:os"
+import {join} from "node:path"
 import {afterEach, describe, expect, test, vi} from "vitest"
-import {resolve} from "node:path"
 
 vi.mock("@actions/core", () => ({
   getInput: vi.fn().mockReturnValue(""),
   getBooleanInput: vi.fn().mockReturnValue(false),
   getMultilineInput: vi.fn().mockReturnValue([]),
   setFailed: vi.fn(),
+  warning: vi.fn(),
 }))
 
 const mockContext = vi.hoisted(() => ({
@@ -17,32 +20,30 @@ vi.mock("@actions/github", () => ({
   context: mockContext,
 }))
 
-const mockGlobCreate = vi.hoisted(() => vi.fn())
-
-vi.mock("@actions/glob", () => ({
-  create: mockGlobCreate,
-}))
-
 afterEach(() => {
   mockContext.payload = {}
   mockContext.repo = {owner: "marocchino", repo: "sticky-pull-request-comment"}
-  mockGlobCreate.mockReset()
 })
 
-async function loadConfig(
-  setup?: (mocks: {core: typeof import("@actions/core")}) => void,
-) {
-  vi.resetModules()
+async function loadConfig(setup?: (mocks: {core: typeof import("@actions/core")}) => void) {
   const core = await import("@actions/core")
-  // vi.resetModules clears the config module cache but not mock instances,
-  // so reset core back to default values before each test.
+  // Reset core back to default values before each test.
   vi.mocked(core.getInput).mockReturnValue("")
   vi.mocked(core.getBooleanInput).mockReturnValue(false)
   vi.mocked(core.getMultilineInput).mockReturnValue([])
   setup?.({core})
-  const config = await import("../src/config")
-  return {config, core}
+  const {getBody, getConfig} = await import("../src/config")
+  return {config: {...getConfig(), getBody}, core}
 }
+
+test("getConfig reads inputs when called, not when the module is imported", async () => {
+  const core = await import("@actions/core")
+  const {getConfig} = await import("../src/config")
+  vi.mocked(core.getInput).mockImplementation(name => (name === "header" ? "first" : ""))
+  expect(getConfig().header).toBe("first")
+  vi.mocked(core.getInput).mockImplementation(name => (name === "header" ? "second" : ""))
+  expect(getConfig().header).toBe("second")
+})
 
 describe("pullRequestNumber", () => {
   test("number_force takes highest priority", async () => {
@@ -133,7 +134,9 @@ test("hideAndRecreate", async () => {
 
 test("hideClassify", async () => {
   const {config} = await loadConfig(({core}) => {
-    vi.mocked(core.getInput).mockImplementation(name => (name === "hide_classify" ? "OFF_TOPIC" : ""))
+    vi.mocked(core.getInput).mockImplementation(name =>
+      name === "hide_classify" ? "OFF_TOPIC" : "",
+    )
   })
   expect(config.hideClassify).toBe("OFF_TOPIC")
 })
@@ -176,39 +179,108 @@ describe("getBody", () => {
   test("returns file content when path exists", async () => {
     const {config, core} = await loadConfig()
     vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets/result"])
-    mockGlobCreate.mockResolvedValue({
-      glob: vi.fn().mockResolvedValue([resolve("__tests__/assets/result")]),
-    })
     expect(await config.getBody()).toBe("hi there\n")
   })
 
   test("glob matches multiple files", async () => {
     const {config, core} = await loadConfig()
-    vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets/*"])
-    mockGlobCreate.mockResolvedValue({
-      glob: vi
-        .fn()
-        .mockResolvedValue([
-          resolve("__tests__/assets/result"),
-          resolve("__tests__/assets/result2"),
-        ]),
-    })
+    vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets/result*"])
     expect(await config.getBody()).toBe("hi there\n\nhey there\n")
   })
 
   test("returns empty string when path matches no files", async () => {
     const {config, core} = await loadConfig()
     vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets/not_exists"])
-    mockGlobCreate.mockResolvedValue({glob: vi.fn().mockResolvedValue([])})
     expect(await config.getBody()).toBe("")
+    expect(core.warning).toHaveBeenCalledWith("No files matched path: __tests__/assets/not_exists")
   })
 
-  test("returns empty string and calls setFailed when glob throws", async () => {
+  test("expands a matched directory to the files inside it", async () => {
     const {config, core} = await loadConfig()
-    vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets/result"])
-    mockGlobCreate.mockRejectedValue(new Error("glob error"))
-    expect(await config.getBody()).toBe("")
-    expect(core.setFailed).toHaveBeenCalledWith("glob error")
+    vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets"])
+    expect(await config.getBody()).toContain("hey there")
+  })
+
+  describe("symlinked directories", () => {
+    async function getBodyWithLinkedDir(follow: boolean) {
+      const dir = mkdtempSync(join(tmpdir(), "sticky-"))
+      try {
+        mkdirSync(join(dir, "real"))
+        mkdirSync(join(dir, "docs"))
+        writeFileSync(join(dir, "real", "inner.md"), "inner")
+        writeFileSync(join(dir, "docs", "own.md"), "own")
+        symlinkSync(join(dir, "real"), join(dir, "docs", "linked"))
+        const {config, core} = await loadConfig()
+        vi.mocked(core.getMultilineInput).mockReturnValue([join(dir, "docs", "**", "*.md")])
+        vi.mocked(core.getBooleanInput).mockImplementation(
+          name => name === "follow_symbolic_links" && follow,
+        )
+        return await config.getBody()
+      } finally {
+        rmSync(dir, {recursive: true, force: true})
+      }
+    }
+
+    test("descends into them when follow_symbolic_links is true", async () => {
+      expect(await getBodyWithLinkedDir(true)).toBe("inner\nown")
+    })
+
+    test("does not descend into them when follow_symbolic_links is false", async () => {
+      expect(await getBodyWithLinkedDir(false)).toBe("own")
+    })
+  })
+
+  describe("follow_symbolic_links", () => {
+    async function getBodyWithLink(follow: boolean) {
+      const dir = mkdtempSync(join(tmpdir(), "sticky-"))
+      try {
+        mkdirSync(join(dir, "src"))
+        writeFileSync(join(dir, "src", "real.md"), "real")
+        writeFileSync(join(dir, "src", "target.md"), "linked")
+        symlinkSync(join(dir, "src", "target.md"), join(dir, "link.md"))
+        writeFileSync(join(dir, "plain.md"), "plain")
+        const {config, core} = await loadConfig()
+        vi.mocked(core.getMultilineInput).mockReturnValue([join(dir, "*.md")])
+        vi.mocked(core.getBooleanInput).mockImplementation(
+          name => name === "follow_symbolic_links" && follow,
+        )
+        return await config.getBody()
+      } finally {
+        rmSync(dir, {recursive: true, force: true})
+      }
+    }
+
+    test("includes symlinked files when true", async () => {
+      expect(await getBodyWithLink(true)).toBe("linked\nplain")
+    })
+
+    test("skips symlinked files when false", async () => {
+      expect(await getBodyWithLink(false)).toBe("plain")
+    })
+  })
+
+  test("matches dot files and dot directories", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sticky-"))
+    try {
+      mkdirSync(join(dir, ".hidden"))
+      writeFileSync(join(dir, ".hidden", "a.md"), "in dot dir")
+      writeFileSync(join(dir, ".b.md"), "dot file")
+      const {config, core} = await loadConfig()
+      vi.mocked(core.getMultilineInput).mockReturnValue([join(dir, "**", "*.md")])
+      expect(await config.getBody()).toBe("dot file\nin dot dir")
+    } finally {
+      rmSync(dir, {recursive: true, force: true})
+    }
+  })
+
+  test("supports exclude patterns", async () => {
+    const {config, core} = await loadConfig()
+    vi.mocked(core.getMultilineInput).mockReturnValue([
+      "__tests__/assets/*",
+      "!__tests__/assets/result2",
+      "!__tests__/assets/dollar",
+    ])
+    expect(await config.getBody()).toBe("hi there\n")
   })
 
   test("embeds file content in message when {{{content}}} placeholder is used", async () => {
@@ -217,9 +289,6 @@ describe("getBody", () => {
     vi.mocked(core.getInput).mockImplementation(name => {
       if (name === "message") return "```\n{{{content}}}\n```"
       return ""
-    })
-    mockGlobCreate.mockResolvedValue({
-      glob: vi.fn().mockResolvedValue([resolve("__tests__/assets/result")]),
     })
     expect(await config.getBody()).toBe("```\nhi there\n\n```")
   })
@@ -231,10 +300,17 @@ describe("getBody", () => {
       if (name === "message") return "{{{content}}}\n---\n{{{content}}}"
       return ""
     })
-    mockGlobCreate.mockResolvedValue({
-      glob: vi.fn().mockResolvedValue([resolve("__tests__/assets/result")]),
-    })
     expect(await config.getBody()).toBe("hi there\n\n---\n{{{content}}}")
+  })
+
+  test("inserts file content literally even when it contains $ replacement patterns", async () => {
+    const {config, core} = await loadConfig()
+    vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets/dollar"])
+    vi.mocked(core.getInput).mockImplementation(name => {
+      if (name === "message") return "A {{{content}}} B"
+      return ""
+    })
+    expect(await config.getBody()).toBe("A cost: $& and $$5 and $`\n B")
   })
 
   test("uses message as body when path is provided but message has no {{{content}}} placeholder", async () => {
@@ -244,26 +320,18 @@ describe("getBody", () => {
       if (name === "message") return "no placeholder here"
       return ""
     })
-    mockGlobCreate.mockResolvedValue({
-      glob: vi.fn().mockResolvedValue([resolve("__tests__/assets/result")]),
-    })
     expect(await config.getBody()).toBe("no placeholder here")
+    expect(core.warning).toHaveBeenCalledWith(
+      "message does not contain the {{{content}}} placeholder, so the content of path is ignored",
+    )
   })
 
   test("embeds multiple files content in message when {{{content}}} placeholder is used", async () => {
     const {config, core} = await loadConfig()
-    vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets/*"])
+    vi.mocked(core.getMultilineInput).mockReturnValue(["__tests__/assets/result*"])
     vi.mocked(core.getInput).mockImplementation(name => {
       if (name === "message") return "```\n{{{content}}}\n```"
       return ""
-    })
-    mockGlobCreate.mockResolvedValue({
-      glob: vi
-        .fn()
-        .mockResolvedValue([
-          resolve("__tests__/assets/result"),
-          resolve("__tests__/assets/result2"),
-        ]),
     })
     expect(await config.getBody()).toBe("```\nhi there\n\nhey there\n\n```")
   })

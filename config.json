@@ -5,8 +5,8 @@
   "action_type": "node",
   "upstream": {
     "repository": "marocchino/sticky-pull-request-comment",
-    "synced_tag": "v3.0.5",
-    "synced_commit": "5770ad5eb8f42dd2c4f34da00c94c5381e49af88",
+    "synced_tag": "v4.0.2",
+    "synced_commit": "c3e6139e1aa911ef0265c0fbefdcf036f68acdfe",
     "archived": false
   },
   "build": {
