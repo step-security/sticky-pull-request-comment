@@ -48,7 +48,7 @@ const mockConfig = {
   onlyUpdateComment: false,
   pullRequestNumber: 123,
   recreate: false,
-  repo: {owner: "marocchino", repo: "sticky-pull-request-comment"},
+  repo: {owner: "step-security", repo: "sticky-pull-request-comment"},
   skipUnchanged: false,
 }
 
@@ -93,7 +93,7 @@ beforeEach(() => {
   mockConfig.onlyUpdateComment = false
   mockConfig.pullRequestNumber = 123
   mockConfig.recreate = false
-  mockConfig.repo = {owner: "marocchino", repo: "sticky-pull-request-comment"}
+  mockConfig.repo = {owner: "step-security", repo: "sticky-pull-request-comment"}
   mockConfig.skipUnchanged = false
 })
 
@@ -338,7 +338,7 @@ describe("run", () => {
     const {comment, core} = await runMain()
     expect(comment.createComment).toHaveBeenCalledWith(
       expect.anything(),
-      {owner: "marocchino", repo: "sticky-pull-request-comment"},
+      {owner: "step-security", repo: "sticky-pull-request-comment"},
       123,
       "test body",
       "",

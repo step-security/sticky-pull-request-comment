@@ -65,9 +65,7 @@ async function validateSubscription(): Promise<void> {
 
 async function run(): Promise<undefined> {
   try {
-<<<<<<< c421c902669cfed9753c77bd0ee3d921b81ff8d9
     await validateSubscription()
-=======
     const {
       append,
       commentId,
@@ -92,7 +90,6 @@ async function run(): Promise<undefined> {
       return
     }
 
->>>>>>> 882c328e85d2d8705312fe7b321e1b0e14dfe020
     validateExclusiveModes(
       deleteOldComment,
       recreate,
@@ -101,8 +98,6 @@ async function run(): Promise<undefined> {
       hideOldComment,
       hideAndRecreate,
     )
-<<<<<<< c421c902669cfed9753c77bd0ee3d921b81ff8d9
-=======
     validateAppend({
       append,
       hideDetails,
@@ -115,7 +110,6 @@ async function run(): Promise<undefined> {
     })
     validateHideClassify(hideClassify)
 
->>>>>>> 882c328e85d2d8705312fe7b321e1b0e14dfe020
     const body = await getBody()
 
     // delete and hide don't use the body, so ignore_empty must not skip them

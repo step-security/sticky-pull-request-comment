@@ -98,7 +98,7 @@ If for some reason, triggering on pr is not possible, you can use push.
 Use `number_force` to comment on a different pull request than the one that triggered the event.
 
 ```yaml
-- uses: marocchino/sticky-pull-request-comment@v2
+- uses: step-security/sticky-pull-request-comment@v2
   with:
     number_force: 123
     message: |
@@ -121,7 +121,7 @@ Use `{{{content}}}` as a placeholder in the `message` to insert file content at 
 ````yaml
 - name: Run Test
   run: rake test > result.txt
-- uses: marocchino/sticky-pull-request-comment@v3
+- uses: step-security/sticky-pull-request-comment@v3
   with:
     path: result.txt
     message: |
@@ -212,7 +212,7 @@ For more detailed information about permissions, you can read from the link belo
 
 ## Upgrading from v3
 
-v4 fails the step on input combinations that v3 silently ignored. See the [v4.0.0 release notes](https://github.com/marocchino/sticky-pull-request-comment/releases/tag/v4.0.0) for details.
+v4 fails the step on input combinations that v3 silently ignored. See the [v4.0.0 release notes](https://github.com/step-security/sticky-pull-request-comment/releases/tag/v4.0.0) for details.
 
 - `append` only works with the default update mode or `only_update`. Remove it if you combine it with `recreate`, `hide_and_recreate`, `delete`, `hide`, `only_create` or `skip_unchanged`.
 - `hide_details` requires `append`.

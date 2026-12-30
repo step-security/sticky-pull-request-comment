@@ -12,7 +12,7 @@ vi.mock("@actions/core", () => ({
 }))
 
 const mockContext = vi.hoisted(() => ({
-  repo: {owner: "marocchino", repo: "sticky-pull-request-comment"},
+  repo: {owner: "step-security", repo: "sticky-pull-request-comment"},
   payload: {} as Record<string, unknown>,
 }))
 
@@ -22,7 +22,7 @@ vi.mock("@actions/github", () => ({
 
 afterEach(() => {
   mockContext.payload = {}
-  mockContext.repo = {owner: "marocchino", repo: "sticky-pull-request-comment"}
+  mockContext.repo = {owner: "step-security", repo: "sticky-pull-request-comment"}
 })
 
 async function loadConfig(setup?: (mocks: {core: typeof import("@actions/core")}) => void) {
@@ -75,7 +75,7 @@ describe("pullRequestNumber", () => {
 describe("repo", () => {
   test("defaults to context.repo", async () => {
     const {config} = await loadConfig()
-    expect(config.repo).toEqual({owner: "marocchino", repo: "sticky-pull-request-comment"})
+    expect(config.repo).toEqual({owner: "step-security", repo: "sticky-pull-request-comment"})
   })
 
   test("uses owner and repo inputs when provided", async () => {
