@@ -32,11 +32,11 @@ export async function findPreviousComment(
   number: number,
   header: string,
 ): Promise<IssueComment | undefined> {
-  let after = null
+  let after: string | null | undefined = null
   let hasNextPage = true
   const h = headerComment(header)
   while (hasNextPage) {
-    const data = await octokit.graphql<{repository: Repository; viewer: User}>(
+    const data: {repository: Repository; viewer: User} = await octokit.graphql(
       `
       query($repo: String! $owner: String! $number: Int! $after: String) {
         viewer { login }
@@ -62,10 +62,7 @@ export async function findPreviousComment(
       `,
       {...repo, after, number},
     )
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-    const viewer = data.viewer as User
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-    const repository = data.repository as Repository
+    const {viewer, repository} = data
     const target = repository.pullRequest?.comments?.nodes?.find(
       (node: IssueComment | null | undefined) =>
         node?.author?.login === viewer.login.replace("[bot]", "") &&
@@ -79,6 +76,72 @@ export async function findPreviousComment(
     hasNextPage = repository.pullRequest?.comments?.pageInfo?.hasNextPage ?? false
   }
   return undefined
+}
+
+export async function getCommentById(
+  octokit: InstanceType<typeof GitHub>,
+  repo: {
+    owner: string
+    repo: string
+  },
+  number: number,
+  id: string,
+): Promise<IssueComment | undefined> {
+  if (/^\d+$/.test(id)) {
+    throw new Error(
+      "comment_id must be a GraphQL node ID. Use `created_comment_node_id` or `previous_comment_node_id` instead of the numeric ID.",
+    )
+  }
+
+  let data: {node: IssueComment | null; viewer: User}
+  try {
+    data = await octokit.graphql(
+      `
+      query($id: ID!) {
+        viewer { login }
+        node(id: $id) {
+          ... on IssueComment {
+            id
+            author {
+              login
+            }
+            isMinimized
+            body
+            pullRequest {
+              number
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+        }
+      }
+      `,
+      {id},
+    )
+  } catch (error) {
+    core.warning(
+      `Could not find comment ${id}: ${error instanceof Error ? error.message : String(error)}`,
+    )
+    return undefined
+  }
+
+  const {node, viewer} = data
+  const pullRequest = node?.pullRequest
+  if (
+    !node?.id ||
+    pullRequest?.number !== number ||
+    pullRequest.repository.nameWithOwner.toLowerCase() !==
+      `${repo.owner}/${repo.repo}`.toLowerCase()
+  ) {
+    core.warning(`Comment ${id} does not belong to pull request #${number}`)
+    return undefined
+  }
+  if (node.author?.login !== viewer.login.replace("[bot]", "")) {
+    core.warning(`Comment ${id} was not created by ${viewer.login}`)
+    return undefined
+  }
+  return node
 }
 
 export async function updateComment(
@@ -122,9 +185,8 @@ export async function createComment(
   issue_number: number,
   body: string,
   header: string,
-  previousBody?: string,
 ): Promise<CreateCommentResponse | undefined> {
-  if (!body && !previousBody) {
+  if (!body) {
     core.warning("Comment body cannot be blank")
     return
   }
@@ -132,7 +194,7 @@ export async function createComment(
   return await octokit.rest.issues.createComment({
     ...repo,
     issue_number,
-    body: previousBody ? `${previousBody}\n${body}` : bodyWithHeader(body, header),
+    body: bodyWithHeader(body, header),
   })
 }
 export async function deleteComment(

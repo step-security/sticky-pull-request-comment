@@ -8,28 +8,17 @@ import {
   deleteComment,
   findPreviousComment,
   getBodyOf,
+  getCommentById,
   minimizeComment,
   updateComment,
 } from "./comment"
+import {getBody, getConfig} from "./config"
 import {
-  append,
-  deleteOldComment,
-  getBody,
-  githubToken,
-  header,
-  hideAndRecreate,
-  hideClassify,
-  hideDetails,
-  hideOldComment,
-  ignoreEmpty,
-  onlyCreateComment,
-  onlyUpdateComment,
-  pullRequestNumber,
-  recreate,
-  repo,
-  skipUnchanged,
-} from "./config"
-import {validateBody, validateExclusiveModes} from "./validate"
+  validateAppend,
+  validateBody,
+  validateExclusiveModes,
+  validateHideClassify,
+} from "./validate"
 
 async function validateSubscription(): Promise<void> {
   const eventPath = process.env.GITHUB_EVENT_PATH
@@ -75,13 +64,32 @@ async function validateSubscription(): Promise<void> {
 }
 
 async function run(): Promise<undefined> {
-  if (Number.isNaN(pullRequestNumber) || pullRequestNumber < 1) {
-    core.info("no pull request numbers given: skip step")
-    return
-  }
-
   try {
     await validateSubscription()
+    const {
+      append,
+      commentId,
+      deleteOldComment,
+      githubToken,
+      header,
+      hideAndRecreate,
+      hideClassify,
+      hideDetails,
+      hideOldComment,
+      ignoreEmpty,
+      onlyCreateComment,
+      onlyUpdateComment,
+      pullRequestNumber,
+      recreate,
+      repo,
+      skipUnchanged,
+    } = getConfig()
+
+    if (Number.isNaN(pullRequestNumber) || pullRequestNumber < 1) {
+      core.info("no pull request numbers given: skip step")
+      return
+    }
+
     validateExclusiveModes(
       deleteOldComment,
       recreate,
@@ -90,9 +98,22 @@ async function run(): Promise<undefined> {
       hideOldComment,
       hideAndRecreate,
     )
+    validateAppend({
+      append,
+      hideDetails,
+      skipUnchanged,
+      deleteOldComment,
+      recreate,
+      onlyCreateComment,
+      hideOldComment,
+      hideAndRecreate,
+    })
+    validateHideClassify(hideClassify)
+
     const body = await getBody()
 
-    if (!body && ignoreEmpty) {
+    // delete and hide don't use the body, so ignore_empty must not skip them
+    if (!body && ignoreEmpty && !deleteOldComment && !hideOldComment) {
       core.info("no body given: skip step by ignoreEmpty")
       return
     }
@@ -100,9 +121,12 @@ async function run(): Promise<undefined> {
     validateBody(body, deleteOldComment, hideOldComment)
 
     const octokit = github.getOctokit(githubToken)
-    const previous = await findPreviousComment(octokit, repo, pullRequestNumber, header)
+    const previous =
+      (commentId && (await getCommentById(octokit, repo, pullRequestNumber, commentId))) ||
+      (await findPreviousComment(octokit, repo, pullRequestNumber, header))
 
     core.setOutput("previous_comment_id", previous?.id)
+    core.setOutput("previous_comment_node_id", previous?.id)
 
     if (!previous) {
       if (onlyUpdateComment || hideOldComment || deleteOldComment) {
@@ -110,6 +134,7 @@ async function run(): Promise<undefined> {
       }
       const created = await createComment(octokit, repo, pullRequestNumber, body, header)
       core.setOutput("created_comment_id", created?.data.id)
+      core.setOutput("created_comment_node_id", created?.data.node_id)
       return
     }
 
@@ -134,18 +159,11 @@ async function run(): Promise<undefined> {
       return
     }
 
-    const previousBody = getBodyOf({body: previous.body || ""}, append, hideDetails)
     if (recreate) {
       await deleteComment(octokit, previous.id)
-      const created = await createComment(
-        octokit,
-        repo,
-        pullRequestNumber,
-        body,
-        header,
-        previousBody,
-      )
+      const created = await createComment(octokit, repo, pullRequestNumber, body, header)
       core.setOutput("created_comment_id", created?.data.id)
+      core.setOutput("created_comment_node_id", created?.data.node_id)
       return
     }
 
@@ -153,14 +171,19 @@ async function run(): Promise<undefined> {
       await minimizeComment(octokit, previous.id, hideClassify)
       const created = await createComment(octokit, repo, pullRequestNumber, body, header)
       core.setOutput("created_comment_id", created?.data.id)
+      core.setOutput("created_comment_node_id", created?.data.node_id)
       return
     }
 
+    const previousBody = getBodyOf({body: previous.body || ""}, append, hideDetails)
     await updateComment(octokit, previous.id, body, header, previousBody)
   } catch (error) {
-    if (error instanceof Error) {
-      core.setFailed(error.message)
-    }
+    const message = error instanceof Error ? error.message : String(error)
+    const status =
+      typeof error === "object" && error !== null && "status" in error
+        ? ` (HTTP ${String(error.status)})`
+        : ""
+    core.setFailed(message || `Request failed${status}`)
   }
 }
 
